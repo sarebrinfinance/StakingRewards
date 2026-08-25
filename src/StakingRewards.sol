@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.27;
+pragma solidity 0.8.27;
 
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
-import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {
+    ReentrancyGuard
+} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {
+    SafeERC20
+} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {IStakingRewards} from "./IStakingRewards.sol";
 
 /// @title StakingRewards
@@ -25,6 +29,8 @@ contract StakingRewards is IStakingRewards, Ownable, ReentrancyGuard {
 
     /// @notice The fixed duration of every reward period, in seconds.
     uint256 public constant REWARDS_DURATION = 300 days;
+
+    uint256 public constant PRECISION = 1e18;
 
     /// @notice The timestamp at which the current reward period ends.
     uint256 public periodFinish;
@@ -52,16 +58,18 @@ contract StakingRewards is IStakingRewards, Ownable, ReentrancyGuard {
 
     /// @notice Sets the owner, staking token, and reward token.
     /// @dev Reverts with {ZeroAddress} if any of the supplied addresses is the zero address.
-    /// @param _owner The account granted `onlyOwner` privileges.
+    /// @param initialOwner The account granted `onlyOwner` privileges.
     /// @param _stakingToken The token users will stake.
     /// @param _rewardsToken The token paid out as rewards.
     constructor(
-        address _owner,
+        address initialOwner,
         address _stakingToken,
         address _rewardsToken
-    ) Ownable(_owner) {
+    ) Ownable(initialOwner) {
         if (
-            _owner == address(0) || _stakingToken == address(0) || _rewardsToken == address(0)
+            initialOwner == address(0) ||
+            _stakingToken == address(0) ||
+            _rewardsToken == address(0)
         ) {
             revert ZeroAddress();
         }
@@ -113,7 +121,10 @@ contract StakingRewards is IStakingRewards, Ownable, ReentrancyGuard {
         }
         return
             rewardPerTokenStored +
-            ((lastTimeRewardApplicable() - lastUpdateTime) * rewardRate * 1e18) / _totalSupply;
+            ((lastTimeRewardApplicable() - lastUpdateTime) *
+                rewardRate *
+                PRECISION) /
+            _totalSupply;
     }
 
     /// @notice Returns the total reward earned by an account, including its unclaimed balance.
@@ -121,14 +132,17 @@ contract StakingRewards is IStakingRewards, Ownable, ReentrancyGuard {
     /// @return The total reward earned by `account`.
     function earned(address account) public view returns (uint256) {
         return
-            ((_balances[account] * (rewardPerToken() - userRewardPerTokenPaid[account])) / 1e18) +
+            ((_balances[account] *
+                (rewardPerToken() - userRewardPerTokenPaid[account])) / PRECISION) +
             rewards[account];
     }
 
     /// @notice Stakes `amount` of the staking token on behalf of the caller.
     /// @dev Non-reentrant. Reverts with {ZeroAmount} if `amount` is zero.
     /// @param amount The amount of staking tokens to stake.
-    function stake(uint256 amount) external nonReentrant updateReward(msg.sender) {
+    function stake(
+        uint256 amount
+    ) external nonReentrant updateReward(msg.sender) {
         if (amount == 0) revert ZeroAmount();
         _totalSupply += amount;
         _balances[msg.sender] += amount;
@@ -139,7 +153,9 @@ contract StakingRewards is IStakingRewards, Ownable, ReentrancyGuard {
     /// @notice Withdraws `amount` of staked tokens back to the caller.
     /// @dev Non-reentrant. Reverts with {ZeroAmount} if `amount` is zero.
     /// @param amount The amount of staked tokens to withdraw.
-    function withdraw(uint256 amount) public nonReentrant updateReward(msg.sender) {
+    function withdraw(
+        uint256 amount
+    ) public nonReentrant updateReward(msg.sender) {
         if (amount == 0) revert ZeroAmount();
         if (amount > _balances[msg.sender]) {
             revert InsufficientStakeBalance();
@@ -173,23 +189,32 @@ contract StakingRewards is IStakingRewards, Ownable, ReentrancyGuard {
     ///      using only the leftover rewards. Reverts with {InsufficientRewardBalance} if the
     ///      contract's reward balance cannot cover the resulting reward rate.
     /// @param reward The additional reward tokens funding the new period.
-    function notifyRewardAmount(uint256 reward) external onlyOwner updateReward(address(0)) {
+    function notifyRewardAmount(
+        uint256 reward
+    ) external onlyOwner updateReward(address(0)) {
+        uint256 totalReward;
+
         if (block.timestamp >= periodFinish) {
-            rewardRate = reward / REWARDS_DURATION;
+            totalReward = reward;
         } else {
             uint256 remainingTime = periodFinish - block.timestamp;
+
             uint256 leftoverRewards = remainingTime * rewardRate;
-            rewardRate = (reward + leftoverRewards) / REWARDS_DURATION;
+
+            totalReward = reward + leftoverRewards;
         }
 
-        uint256 requiredBalance = rewardRate * REWARDS_DURATION;
         uint256 availableBalance = rewardsToken.balanceOf(address(this));
-        if (availableBalance < requiredBalance) {
-            revert InsufficientRewardBalance(availableBalance, requiredBalance);
+
+        if (availableBalance < totalReward) {
+            revert InsufficientRewardBalance(availableBalance, totalReward);
         }
+
+        rewardRate = totalReward / REWARDS_DURATION;
 
         lastUpdateTime = block.timestamp;
         periodFinish = block.timestamp + REWARDS_DURATION;
+
         emit RewardAdded(reward);
     }
 }
